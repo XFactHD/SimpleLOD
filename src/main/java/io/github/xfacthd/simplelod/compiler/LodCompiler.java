@@ -9,10 +9,10 @@ import com.mojang.blaze3d.vertex.StagingBuffer;
 import com.mojang.blaze3d.vertex.TlsfAllocator;
 import com.mojang.blaze3d.vertex.UberGpuBuffer;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.renderpearl.api.device.GpuDevice;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
-import com.mojang.renderpearl.api.vertex.VertexFormat;
 import io.github.xfacthd.simplelod.data.LodChunk;
 import io.github.xfacthd.simplelod.storage.LodChunkStorage;
 import io.github.xfacthd.simplelod.data.LodSection;
@@ -79,8 +79,11 @@ public abstract sealed class LodCompiler implements Closeable permits LodCompile
     }
 
     public static void clearBuffers() {
-        // Trigger a no-op upload to clear the UberGpuBuffer#skippedStagedAllocations set
-        uploadStagedBuffers();
+        // Trigger a no-op upload to clear the UberGpuBuffer#skippedStagedAllocations set.
+        // Bail out if this happens during a shutdown initiated while in a world.
+        if (activeCompiler != null) {
+            uploadStagedBuffers();
+        }
     }
 
     public static void compile(LodChunkStorage storage, LodChunk chunk, LevelOfDetail level, LodSectionMask sectionMask) {

@@ -1,17 +1,18 @@
 package io.github.xfacthd.simplelod.render;
 
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.pipeline.BindGroupLayout;
 import com.mojang.renderpearl.api.pipeline.ColorTargetState;
 import com.mojang.renderpearl.api.pipeline.DepthStencilState;
 import com.mojang.renderpearl.api.pipeline.PolygonMode;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.pipeline.UniformType;
-import com.mojang.renderpearl.api.vertex.VertexFormat;
 import io.github.xfacthd.simplelod.SimpleLOD;
 import net.minecraft.client.renderer.BindGroupLayouts;
+import net.minecraft.client.renderer.RenderPassLayouts;
 import net.minecraft.util.LightCoordsUtil;
 import net.neoforged.neoforge.client.event.RegisterRenderPipelinesEvent;
 
@@ -64,10 +65,10 @@ public final class LodRenderPipelines {
             .build();
 
     public static void onRegisterRenderPipelines(RegisterRenderPipelinesEvent event) {
-        event.registerPipeline(LOD_OPAQUE);
-        event.registerPipeline(LOD_WIREFRAME);
-        event.registerPipeline(LOD_OPAQUE_MDI);
-        event.registerPipeline(LOD_WIREFRAME_MDI);
+        event.registerStaticPipeline(LOD_OPAQUE, RenderPassLayouts.COLOR_DEPTH);
+        event.registerStaticPipeline(LOD_WIREFRAME, RenderPassLayouts.COLOR_DEPTH);
+        event.registerStaticPipeline(LOD_OPAQUE_MDI, RenderPassLayouts.COLOR_DEPTH);
+        event.registerStaticPipeline(LOD_WIREFRAME_MDI, RenderPassLayouts.COLOR_DEPTH);
     }
 
     private LodRenderPipelines() { }

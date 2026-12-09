@@ -2,15 +2,13 @@ package io.github.xfacthd.simplelod.render;
 
 import com.mojang.blaze3d.buffers.Std140Builder;
 import com.mojang.blaze3d.buffers.Std140SizeCalculator;
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.systems.SamplerCache;
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.commands.RenderPass;
-import com.mojang.renderpearl.api.device.DeviceInfo;
 import com.mojang.renderpearl.api.pipeline.IndexType;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.textures.FilterMode;
 import com.mojang.renderpearl.api.textures.GpuSampler;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
@@ -25,17 +23,18 @@ import net.minecraft.Optionull;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.DynamicGpuDataStorage;
 import net.minecraft.client.renderer.DynamicGpuDataStorageMapped;
+import net.minecraft.client.renderer.RenderPassLayouts;
 import net.minecraft.client.renderer.fog.FogData;
 import net.minecraft.client.renderer.state.OptionsRenderState;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
+import net.minecraft.client.renderer.texture.TextureHandle;
+import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.context.ContextKey;
 import net.minecraft.world.level.ChunkPos;
-import net.neoforged.fml.loading.FMLLoader;
-import net.neoforged.neoforge.client.event.AddClientReloadListenersEvent;
 import net.neoforged.neoforge.client.event.ExtractLevelRenderStateEvent;
 import net.neoforged.neoforge.client.event.FlipFrameEvent;
 import net.neoforged.neoforge.client.event.PrepareRenderBuffersEvent;
@@ -68,26 +67,23 @@ public abstract sealed class LodRenderer implements AutoCloseable permits LodRen
     private final DynamicGpuDataStorageMapped<Transform> transformUniforms = new DynamicGpuDataStorageMapped<>(
             "LOD Transform UBO", TRANSFORM_UBO_SIZE, GpuBuffer.USAGE_UNIFORM, 1
     );
-    private final NoiseTexture noiseTexture = new NoiseTexture();
+    private final TextureManager textureManager;
 
     LodRenderer() {
-        Minecraft.getInstance().getTextureManager().register(NOISE_TEXTURE_ID, noiseTexture);
+        this.textureManager = Minecraft.getInstance().getTextureManager();
+        this.textureManager.registerProvider(NOISE_TEXTURE_ID, new NoiseTextureProvider());
     }
 
-    public static void setup(AddClientReloadListenersEvent event) {
+    public static void setup() {
         NeoForge.EVENT_BUS.addListener(LodRenderer::onExtractRenderState);
         NeoForge.EVENT_BUS.addListener(LodRenderer::onPrepareRenderBuffers);
         NeoForge.EVENT_BUS.addListener(LodRenderer::onRenderLevelStage);
         NeoForge.EVENT_BUS.addListener(LodRenderer::onSetupFog);
         NeoForge.EVENT_BUS.addListener(LodRenderer::onFlipFrame);
 
-        DeviceInfo deviceInfo = RenderSystem.getDevice().getDeviceInfo();
-        int maxIndirectDrawCount = deviceInfo.limits().maxDrawIndirectDrawCount();
-        boolean useMdi = Config.isIndirectRenderer() && canUseMdi(deviceInfo, maxIndirectDrawCount);
+        int maxIndirectDrawCount = RenderSystem.getDevice().getDeviceInfo().limits().maxDrawIndirectDrawCount();
+        boolean useMdi = Config.isIndirectRenderer() && RenderSystem.isMultidrawIndirectAvailable();
         activeRenderer = useMdi ? new LodRendererIndirect(maxIndirectDrawCount) : new LodRendererSeparate();
-        if (!FMLLoader.getCurrent().isProduction()) {
-            event.addListener(NoiseTexture.RELOADER_ID, activeRenderer.noiseTexture);
-        }
     }
 
     public static void shutdown() {
@@ -181,16 +177,14 @@ public abstract sealed class LodRenderer implements AutoCloseable permits LodRen
         RenderSystem.AutoStorageIndexBuffer autoIndices = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS);
         GpuBuffer defaultIndexBuffer = autoIndices.getBuffer(chunksToRender.maxIndexCount());
 
-        SamplerCache samplerCache = RenderSystem.getSamplerCache();
-        GpuSampler noiseSampler = samplerCache.getRepeat(FilterMode.NEAREST);
-        GpuTextureView noiseTexture = this.noiseTexture.getTextureView();
-        GpuSampler lightSampler = samplerCache.getClampToEdge(FilterMode.LINEAR);
+        TextureHandle noiseTexture = textureManager.getTexture(NOISE_TEXTURE_ID);
+        GpuSampler lightSampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR);
         GpuTextureView lightTexture = Minecraft.getInstance().gameRenderer.levelLightmap();
 
-        renderPass.setPipeline(RenderSystem.getCompiledPipeline(chunksToRender.pipeline()));
+        renderPass.setPipeline(RenderSystem.getCompiledPipeline(chunksToRender.pipeline(), RenderPassLayouts.COLOR_DEPTH.subpass(0)));
         RenderSystem.bindDefaultUniforms(renderPass);
         renderPass.setUniform(TRANSFORM_UBO_NAME, chunksToRender.transformBuffer());
-        renderPass.setUniform("Sampler0", noiseTexture, noiseSampler);
+        renderPass.setUniform("Sampler0", noiseTexture.textureView(), noiseTexture.sampler());
         renderPass.setUniform("Sampler2", lightTexture, lightSampler);
         chunksToRender.render(renderPass, defaultIndexBuffer, autoIndices.type());
     }
@@ -204,19 +198,6 @@ public abstract sealed class LodRenderer implements AutoCloseable permits LodRen
     @Override
     public void close() {
         transformUniforms.close();
-    }
-
-    private static boolean canUseMdi(DeviceInfo deviceInfo, int maxIndirectDrawCount) {
-        if (maxIndirectDrawCount <= 0) {
-            return false;
-        }
-        if (!deviceInfo.features().nonZeroFirstInstance()) {
-            return false;
-        }
-        if (deviceInfo.hintsAndWorkarounds().multiDrawIndirectHasKnownIssues()) {
-            return false;
-        }
-        return true;
     }
 
     public static RendererStats getDebugStats() {

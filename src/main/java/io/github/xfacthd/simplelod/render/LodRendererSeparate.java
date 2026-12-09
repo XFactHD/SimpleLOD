@@ -1,20 +1,17 @@
 package io.github.xfacthd.simplelod.render;
 
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.pipeline.IndexType;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import net.minecraft.client.renderer.DynamicGpuDataStorageMapped;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import java.util.function.BiConsumer;
 
 final class LodRendererSeparate extends LodRenderer {
-    private static final List<String> UNIFORM_NAMES = List.of(LodRenderer.LOD_CHUNK_UBO_NAME);
-
     private final DynamicGpuDataStorageMapped<LodChunkInfo> lodChunkUniforms = new DynamicGpuDataStorageMapped<>(
             "LOD Chunk UBO", LodChunkInfo.SIZE, GpuBuffer.USAGE_UNIFORM, 2
     );
@@ -22,12 +19,11 @@ final class LodRendererSeparate extends LodRenderer {
     @Override
     LodRenderer.LodChunksToRender prepare(GpuBufferSlice transformBuffer, boolean wireframe, VisibleLodChunks chunks) {
         int expectedChunkCount = chunks.chunks().size();
-        List<RenderPass.Draw<GpuBufferSlice[]>> draws = new ArrayList<>(expectedChunkCount);
+        List<SeparateDraw> draws = new ArrayList<>(expectedChunkCount);
         List<LodChunkInfo> chunkInfos = new ArrayList<>(expectedChunkCount);
         int maxIndexCount = chunks.forEach(chunkInfos, (mesh, baseVertex, infoIndex) -> {
             GpuBuffer vertexBuffer = Objects.requireNonNull(mesh.buffer());
-            UboUploader uboUploader = (chunkUbos, uploader) -> uploader.setUniform(LodRenderer.LOD_CHUNK_UBO_NAME, chunkUbos[infoIndex]);
-            draws.add(new RenderPass.Draw<>(0, vertexBuffer, null, null, 0, mesh.indexCount(), baseVertex, uboUploader));
+            draws.add(new SeparateDraw(vertexBuffer, baseVertex, mesh.indexCount(), infoIndex));
         });
         GpuBufferSlice[] chunkUniforms = lodChunkUniforms.writeData(chunkInfos.toArray(LodChunkInfo[]::new));
 
@@ -52,18 +48,23 @@ final class LodRendererSeparate extends LodRenderer {
         lodChunkUniforms.close();
     }
 
+    record SeparateDraw(GpuBuffer vertexBuffer, int baseVertex, int indexCount, int uboIndex) {}
+
     record SeparateLodChunksToRender(
             GpuBufferSlice transformBuffer,
             RenderPipeline pipeline,
             int maxIndexCount,
-            List<RenderPass.Draw<GpuBufferSlice[]>> draws,
+            List<SeparateDraw> draws,
             GpuBufferSlice[] chunkUniforms
     ) implements LodRenderer.LodChunksToRender {
         @Override
         public void render(RenderPass renderPass, GpuBuffer defaultIndexBuffer, IndexType defaultIndexType) {
-            renderPass.drawMultipleIndexed(draws, defaultIndexBuffer, defaultIndexType, UNIFORM_NAMES, chunkUniforms);
+            renderPass.setIndexBuffer(defaultIndexBuffer, defaultIndexType);
+            for (SeparateDraw draw : draws) {
+                renderPass.setVertexBuffer(0, draw.vertexBuffer.slice());
+                renderPass.setUniform(LodRenderer.LOD_CHUNK_UBO_NAME, chunkUniforms[draw.uboIndex]);
+                renderPass.drawIndexed(draw.indexCount, 1, 0, draw.baseVertex, 0);
+            }
         }
     }
-
-    private interface UboUploader extends BiConsumer<GpuBufferSlice[], RenderPass.UniformUploader> { }
 }
